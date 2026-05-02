@@ -1,0 +1,140 @@
+// ClutchIQ — Prisma Schema
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── ENUMS ───────────────────────────────────────────────────────────────────
+
+enum SubscriptionTier {
+  free
+  climb
+  pro
+}
+
+enum SubscriptionStatus {
+  active
+  canceled
+  past_due
+  incomplete
+  trialing
+  unpaid
+}
+
+// ─── MODELS ──────────────────────────────────────────────────────────────────
+
+model User {
+  id                   String             @id @default(cuid())
+  email                String             @unique
+  passwordHash         String?            // null for OAuth users
+  name                 String?
+
+  // Clash Royale
+  playerTag            String?            // e.g. "#2PP"
+  playerName           String?
+
+  // Stripe
+  stripeCustomerId     String?            @unique
+  subscriptionId       String?            @unique
+  subscriptionTier     SubscriptionTier   @default(free)
+  subscriptionStatus   SubscriptionStatus @default(active)
+  subscriptionEndDate  DateTime?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+
+  // Auth
+  emailVerified        Boolean            @default(false)
+  verifyToken          String?
+  resetToken           String?
+  resetTokenExpiry     DateTime?
+
+  // Relations
+  sessions             Session[]
+  profileSnapshots     ProfileSnapshot[]
+  coachRequests        CoachRequest[]
+  webhookEvents        WebhookEvent[]
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([email])
+  @@index([stripeCustomerId])
+  @@index([playerTag])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique @default(cuid())
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([token])
+  @@index([userId])
+}
+
+// Cached player data from Clash Royale API (avoid hammering their API)
+model ProfileSnapshot {
+  id          String   @id @default(cuid())
+  userId      String
+  playerTag   String
+  trophies    Int
+  wins        Int
+  losses      Int
+  draws       Int
+  level       Int
+  arena       String
+  deckJson    Json     // serialized deck array
+  rawJson     Json     // full API response
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([playerTag])
+  @@index([createdAt])
+}
+
+// Human coach review requests (Pro tier)
+model CoachRequest {
+  id          String   @id @default(cuid())
+  userId      String
+  status      String   @default("pending") // pending | in_review | completed
+  issueText   String
+  replayUrl   String?
+  feedbackMd  String?  // markdown response from coach
+  respondedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([status])
+}
+
+// Idempotency log for Stripe webhooks
+model WebhookEvent {
+  id              String   @id @default(cuid())
+  stripeEventId   String   @unique
+  type            String
+  processedAt     DateTime @default(now())
+  userId          String?
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([stripeEventId])
+}
